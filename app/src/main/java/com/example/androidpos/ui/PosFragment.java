@@ -27,11 +27,14 @@ import com.example.androidpos.data.local.Sale;
 import com.example.androidpos.data.local.SaleItem;
 import com.example.androidpos.data.repository.PosRepository;
 import com.example.androidpos.domain.Amounts;
+import com.example.androidpos.domain.DiningTable;
 import com.example.androidpos.domain.Periods;
 import com.example.androidpos.ui.dashboard.MainActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 
@@ -46,6 +49,8 @@ public final class PosFragment extends Fragment {
     private LinearLayout cartPanel;
     private NestedScrollView cartScroll;
     private MaterialButton cartToggle;
+    private MaterialButton pendingButton;
+    private int pendingRequests;
     private int screen = R.id.nav_home;
     private boolean cartVisible;
     private boolean paying;
@@ -70,6 +75,7 @@ public final class PosFragment extends Fragment {
         page = (LinearLayout) view;
         model = new ViewModelProvider(requireActivity()).get(PosViewModel.class);
         Ui.text(page, "Đang tải dữ liệu…", 16);
+        model.refresh();
         back = new OnBackPressedCallback(screen != R.id.nav_home) {
                     @Override public void handleOnBackPressed() {
                         if (screen == PAYMENT) {
@@ -80,7 +86,22 @@ public final class PosFragment extends Fragment {
                     }
                 };
         requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), back);
+        model.repository.pendingWebOrders().observe(getViewLifecycleOwner(), requests -> {
+            pendingRequests = requests.size();
+            if (pendingButton != null) {
+                pendingButton.setText(pendingLabel());
+            }
+        });
         model.state().observe(getViewLifecycleOwner(), state -> {
+            if (state == null) {
+                snapshot = null;
+                cartPanel = null;
+                cartToggle = null;
+                cartScroll = null;
+                page.removeAllViews();
+                Ui.text(page, "Đang tải đơn…", 16);
+                return;
+            }
             boolean reuseCatalog = screen == R.id.nav_order && (cartPanel != null || cartToggle != null)
                     && snapshot != null && sameCatalog(snapshot, state);
             snapshot = state;
@@ -122,6 +143,7 @@ public final class PosFragment extends Fragment {
 
     @Override public void onDestroyView() {
         page = null;
+        pendingButton = null;
         snapshot = null;
         cartPanel = null;
         cartScroll = null;
@@ -167,10 +189,11 @@ public final class PosFragment extends Fragment {
             return;
         }
         page.removeAllViews();
+        pendingButton = null;
         cartPanel = null;
         cartScroll = null;
         cartToggle = null;
-        if (screen == R.id.nav_products) {
+        if (screen == R.id.nav_products && accounts().current().owner()) {
             products();
         } else if (screen == R.id.nav_order) {
             order();
@@ -208,6 +231,10 @@ public final class PosFragment extends Fragment {
         return true;
     }
 
+    AccountScreen accounts() {
+        return ((MainActivity) requireActivity()).accounts();
+    }
+
     private void dashboard() {
         LinearLayout column = Ui.scroll(page);
         Ui.heading(column, "Thu ngân POS");
@@ -243,16 +270,32 @@ public final class PosFragment extends Fragment {
         }).setIconResource(R.drawable.ic_ui_order);
         Ui.outlined(actions, "Xem thống kê", () -> navigate(R.id.nav_statistics))
                 .setIconResource(R.drawable.ic_ui_statistics);
-        Ui.quiet(actions, "Cấu hình VietQR", () -> new TransferQr(requireContext()).configure())
-                .setIconResource(R.drawable.ic_ui_bank);
-        Ui.quiet(actions, "Tạo dữ liệu mẫu", () -> confirm("Thêm thực đơn mẫu?",
-                "Ứng dụng thêm 6 món và 2 danh mục có nhãn [Mẫu]. Các món dùng được trong giỏ hàng thử.",
-                () -> model.write(model.repository::seedSampleCatalog, () -> {
-                    if (isAdded()) {
-                        Toast.makeText(requireContext(), "Thực đơn mẫu đã sẵn sàng.",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })));
+        Ui.muted(actions, accounts().current().username()
+                + (accounts().current().owner() ? " · Chủ cửa hàng" : " · Nhân viên"), 14);
+        pendingButton = Ui.outlined(actions, pendingLabel(), () -> new TableOrderingScreen(this).pending());
+        if (accounts().current().owner()) {
+            Ui.quiet(actions, "QR gọi món tại bàn", () -> new TableOrderingScreen(this).configure());
+            Ui.quiet(actions, "Cấu hình VietQR", () -> new TransferQr(requireContext()).configure())
+                    .setIconResource(R.drawable.ic_ui_bank);
+            Ui.quiet(actions, "Tạo dữ liệu mẫu", () -> confirm("Thêm thực đơn mẫu?",
+                    "Ứng dụng thêm 6 món và 2 danh mục có nhãn [Mẫu]. Các món dùng được trong giỏ hàng thử.",
+                    () -> model.write(model.repository::seedSampleCatalog, () -> {
+                        if (isAdded()) {
+                            Toast.makeText(requireContext(), "Thực đơn mẫu đã sẵn sàng.",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    })));
+            Ui.quiet(actions, "Tạo tài khoản nhân viên", () -> accounts().registerEmployee());
+        }
+        Ui.quiet(actions, "Đăng xuất", () -> confirm("Đăng xuất?", "Các đơn đang mở vẫn được lưu.",
+                () -> {
+                    accounts().logout();
+                    model.selectTable(null);
+                }));
+    }
+
+    private String pendingLabel() {
+        return pendingRequests == 0 ? "Yêu cầu gọi món" : "Yêu cầu gọi món (" + pendingRequests + ")";
     }
 
     private void dashboardMetric(LinearLayout parent, String value, String label,
@@ -331,6 +374,8 @@ public final class PosFragment extends Fragment {
 
     private void order() {
         Ui.heading(page, "Bán hàng");
+        pendingButton = Ui.quiet(page, pendingLabel(), () -> new TableOrderingScreen(this).pending());
+        Ui.outlined(page, "Chọn bàn · " + tableLabel(model.tableName()), this::chooseTable);
         int width = getResources().getConfiguration().screenWidthDp;
         if (width >= 700) {
             LinearLayout lanes = Ui.row(requireContext());
@@ -358,9 +403,49 @@ public final class PosFragment extends Fragment {
         updateCart();
     }
 
+    static String tableLabel(String tableName) {
+        return tableName == null ? "Tại quầy" : tableName;
+    }
+
+    private void chooseTable() {
+        LinkedHashSet<String> knownTables = new LinkedHashSet<>();
+        knownTables.add(null);
+        knownTables.addAll(snapshot.openTables());
+        knownTables.add(model.tableName());
+        for (Sale sale : snapshot.history()) {
+            knownTables.add(sale.tableName);
+        }
+        List<String> tables = new ArrayList<>(knownTables);
+        String[] labels = tables.stream()
+                .map(table -> tableLabel(table) + (table != null && snapshot.openTables().contains(table) ? " · Có đơn" : ""))
+                .toArray(String[]::new);
+        new MaterialAlertDialogBuilder(requireContext()).setTitle("Chọn bàn")
+                .setItems(labels, (dialog, index) -> model.selectTable(tables.get(index)))
+                .setPositiveButton("Nhập bàn", (dialog, which) -> enterTable())
+                .setNegativeButton("Đóng", null).show();
+    }
+
+    private void enterTable() {
+        LinearLayout fields = Ui.column(requireContext());
+        int padding = Ui.dp(requireContext(), 20);
+        fields.setPadding(padding, 0, padding, 0);
+        EditText name = Ui.field(fields, "Tên bàn (ví dụ Bàn 5)", "", InputType.TYPE_CLASS_TEXT);
+        AlertDialog dialog = new MaterialAlertDialogBuilder(requireContext()).setTitle("Nhập bàn")
+                .setView(fields).setPositiveButton("Chọn", null).setNegativeButton("Đóng", null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            try {
+                String value = DiningTable.requireName(name.getText().toString());
+                dialog.dismiss();
+                model.selectTable(value);
+            } catch (IllegalArgumentException error) {
+                name.setError(error.getMessage());
+            }
+        });
+    }
+
     private void sellingGrid(LinearLayout parent, int columns) {
         ProductGrid.add(parent, model, snapshot, sellingFilters, true, columns,
-                product -> model.write(() -> model.repository.addToCart(product.id)));
+                product -> model.addToCart(product.id));
     }
 
     private void updateCart() {
@@ -387,6 +472,13 @@ public final class PosFragment extends Fragment {
             return;
         }
         long orderId = cart.sale().id;
+        for (var request : snapshot.acceptedWebOrders()) {
+            if (!request.note.trim().isEmpty()) {
+                LinearLayout note = Ui.card(lines);
+                Ui.emphasis(note, "Ghi chú khách gửi", 15);
+                Ui.text(note, request.note, 15);
+            }
+        }
         for (SaleItem line : cart.items()) {
             LinearLayout card = Ui.card(lines);
             Ui.emphasis(card, line.productName + " × " + line.quantity, 17);
@@ -425,11 +517,13 @@ public final class PosFragment extends Fragment {
         LinearLayout content = Ui.scroll(page);
         Ui.heading(content, "Thanh toán");
         LinearLayout summary = Ui.card(content);
+        Ui.muted(summary, tableLabel(sale.tableName), 14);
         Ui.muted(summary, "Tổng cần thu", 14);
         Ui.emphasis(summary, Ui.money(sale.total), 30);
         for (SaleItem line : cart.items()) {
             Ui.text(summary, line.productName + " × " + line.quantity + "  ·  " + Ui.money(line.lineTotal), 16);
         }
+        Ui.outlined(content, "In hóa đơn", () -> ReceiptPrint.print(requireActivity(), sale, cart.items()));
         LinearLayout cashPanel = Ui.card(content);
         Ui.emphasis(cashPanel, "Tiền mặt", 19);
         EditText cash = Ui.field(cashPanel, "Tiền khách đưa (VNĐ)", "", InputType.TYPE_CLASS_NUMBER);
@@ -450,7 +544,7 @@ public final class PosFragment extends Fragment {
         });
         LinearLayout transfer = Ui.card(content);
         Ui.emphasis(transfer, "Chuyển khoản", 19);
-        MaterialButton qr = Ui.outlined(transfer, "Hiện mã VietQR", () -> new TransferQr(requireContext()).show(sale));
+        MaterialButton qr = Ui.outlined(transfer, "Hiện mã VietQR", () -> new TransferQr(requireContext()).show(sale, accounts().current().owner()));
         qr.setIconResource(R.drawable.ic_ui_qr);
         qr.setEnabled(sale.total > 0);
         Ui.quiet(transfer, "Xác nhận chuyển khoản", () -> confirm("Đã nhận được chuyển khoản?",

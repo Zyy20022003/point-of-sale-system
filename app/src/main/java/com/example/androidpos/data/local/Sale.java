@@ -13,6 +13,7 @@ public class Sale {
     @PrimaryKey(autoGenerate = true) public long id;
     @NonNull @ColumnInfo(name = "order_code") public String code = "";
     @NonNull public String status = "DRAFT";
+    @ColumnInfo(name = "table_name") public String tableName;
     @ColumnInfo(name = "payment_method") public String paymentMethod;
     @ColumnInfo(name = "total_amount") public long total;
     @ColumnInfo(name = "customer_paid") public Long customerPaid;

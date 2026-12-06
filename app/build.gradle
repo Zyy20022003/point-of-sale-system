@@ -20,6 +20,8 @@ android {
         }
     }
 
+    sourceSets.test.resources.srcDir("$projectDir/schemas")
+
     testOptions {
         unitTests {
             includeAndroidResources = true
@@ -40,6 +42,7 @@ dependencies {
     implementation 'androidx.activity:activity:1.13.0'
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'com.google.zxing:core:3.5.4'
     implementation 'com.google.android.material:material:1.13.0'
     implementation 'androidx.lifecycle:lifecycle-viewmodel:2.9.4'

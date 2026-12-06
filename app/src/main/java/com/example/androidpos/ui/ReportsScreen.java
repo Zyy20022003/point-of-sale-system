@@ -89,7 +89,7 @@ final class ReportsScreen {
                         && (historyDay == null || historyDay.equals(created))
                         && sale.code.toLowerCase(Ui.VI).contains(term)) {
                     matches.add(sale);
-                    rows.add(label(sale) + "\n" + Ui.status(sale.status) + " · " + Ui.payment(sale.paymentMethod));
+                    rows.add(label(sale) + "\n" + PosFragment.tableLabel(sale.tableName) + " · " + Ui.status(sale.status) + " · " + Ui.payment(sale.paymentMethod));
                 }
             }
             list.setAdapter(new ArrayAdapter<>(page.getContext(), R.layout.history_row, rows));
@@ -201,6 +201,7 @@ final class ReportsScreen {
             content.setPadding(padding, 0, padding, 0);
             scroll.addView(content);
             Ui.text(content, sale.code, 16);
+            Ui.text(content, PosFragment.tableLabel(sale.tableName), 16);
             Ui.text(content, "Tạo lúc " + Ui.stamp(sale.createdAt), 15);
             Ui.text(content, Ui.status(sale.status) + " · " + Ui.payment(sale.paymentMethod), 16);
             if (sale.paidAt != null) {
@@ -215,8 +216,13 @@ final class ReportsScreen {
                         + Ui.money(item.unitPrice) + " / món · " + Ui.money(item.lineTotal), 16);
             }
             Ui.text(content, "Tổng cộng  " + Ui.money(sale.total), 21);
-            new MaterialAlertDialogBuilder(owner.requireContext()).setTitle("Chi tiết đơn hàng")
-                    .setView(scroll).setPositiveButton("Đóng", null).show();
+            MaterialAlertDialogBuilder dialog = new MaterialAlertDialogBuilder(owner.requireContext())
+                    .setTitle("Chi tiết đơn hàng").setView(scroll).setPositiveButton("Đóng", null);
+            if (!items.isEmpty() && "PAID".equals(sale.status)) {
+                dialog.setNeutralButton("In hóa đơn", (view, which) ->
+                        ReceiptPrint.print(owner.requireActivity(), sale, items));
+            }
+            dialog.show();
         });
     }
 

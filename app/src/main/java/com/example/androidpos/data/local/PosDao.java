@@ -1,5 +1,6 @@
 package com.example.androidpos.data.local;
 
+import androidx.lifecycle.LiveData;
 import androidx.room.Dao;
 import androidx.room.Insert;
 import androidx.room.Query;
@@ -37,8 +38,12 @@ public interface PosDao {
     @Query("SELECT DISTINCT image_path FROM products WHERE image_path IS NOT NULL")
     List<String> imagePaths();
 
-    @Query("SELECT * FROM orders WHERE status = 'DRAFT' ORDER BY id LIMIT 1")
-    Sale draft();
+    @Query("SELECT * FROM orders WHERE status = 'DRAFT' AND table_name IS :tableName ORDER BY id LIMIT 1")
+    Sale draft(String tableName);
+
+    @Query("SELECT DISTINCT table_name FROM orders WHERE status = 'DRAFT' AND table_name IS NOT NULL "
+            + "ORDER BY table_name")
+    List<String> openTables();
 
     @Query("SELECT * FROM orders WHERE id = :id")
     Sale sale(long id);
@@ -79,6 +84,24 @@ public interface PosDao {
 
     @Update
     void updateItem(SaleItem item);
+
+    @Insert
+    void insertWebOrder(WebOrder order);
+
+    @Update
+    void updateWebOrder(WebOrder order);
+
+    @Query("SELECT * FROM web_orders WHERE id = :id")
+    WebOrder webOrder(String id);
+
+    @Query("SELECT count(*) FROM web_orders WHERE tableName = :table AND status = 'PENDING'")
+    int pendingWebOrderCount(String table);
+
+    @Query("SELECT * FROM web_orders WHERE status = 'PENDING' ORDER BY createdAt, id")
+    LiveData<List<WebOrder>> pendingWebOrders();
+
+    @Query("SELECT * FROM web_orders WHERE saleId = :saleId ORDER BY createdAt, id")
+    List<WebOrder> acceptedWebOrders(long saleId);
 
     @Query("DELETE FROM order_items WHERE id = :id")
     void deleteItem(long id);

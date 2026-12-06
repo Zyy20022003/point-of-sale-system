@@ -65,11 +65,21 @@ final class TransferQr {
         });
     }
 
-    void show(Sale sale) {
+    VietQr.Recipient recipient() {
+        String bank = preferences.getString("bin", "");
+        String account = preferences.getString("account", "");
+        return bank.isEmpty() || account.isEmpty() ? null : new VietQr.Recipient(bank, account);
+    }
+
+    void show(Sale sale, boolean canConfigure) {
         String bank = preferences.getString("bin", "");
         String account = preferences.getString("account", "");
         if (bank.isEmpty() || account.isEmpty()) {
-            configure(() -> show(sale));
+            if (canConfigure) {
+                configure(() -> show(sale, true));
+            } else {
+                Toast.makeText(context, "Chủ cửa hàng cần cấu hình VietQR.", Toast.LENGTH_LONG).show();
+            }
             return;
         }
         try {
@@ -98,7 +108,7 @@ final class TransferQr {
         }
     }
 
-    private Bitmap bitmap(String payload) throws WriterException {
+    static Bitmap bitmap(String payload) throws WriterException {
         int size = 512;
         BitMatrix matrix = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size);
         int[] pixels = new int[size * size];

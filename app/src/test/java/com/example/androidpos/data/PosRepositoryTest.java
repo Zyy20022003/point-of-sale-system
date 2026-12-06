@@ -7,6 +7,7 @@ import static org.junit.Assert.assertThrows;
 
 import android.content.Context;
 import android.database.sqlite.SQLiteConstraintException;
+import android.database.sqlite.SQLiteDatabase;
 
 import androidx.room.Room;
 import androidx.test.core.app.ApplicationProvider;
@@ -17,6 +18,8 @@ import com.example.androidpos.data.local.SaleItem;
 import com.example.androidpos.data.repository.PosRepository;
 import com.example.androidpos.domain.Periods;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -25,7 +28,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.SQLiteMode;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 
 @RunWith(RobolectricTestRunner.class)
@@ -86,6 +92,91 @@ public final class PosRepositoryTest {
         assertEquals(Long.MAX_VALUE, database.posDao().sale(order).total);
         assertEquals(1, repository.items(order).size());
         assertEquals(1, repository.items(order).get(0).quantity);
+    }
+
+    @Test public void upgradingVersionOneKeepsTheExistingCounterDraft() throws Exception {
+        String name = "pos-v1-migration-test.db";
+        context.deleteDatabase(name);
+        String schema;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getClass().getResourceAsStream("/com.example.androidpos.data.local.PosDatabase/1.json"),
+                StandardCharsets.UTF_8))) {
+            schema = reader.lines().collect(java.util.stream.Collectors.joining("\n"));
+        }
+        JSONObject previous = new JSONObject(schema).getJSONObject("database");
+        try {
+            try (SQLiteDatabase legacy = context.openOrCreateDatabase(name, 0, null)) {
+                JSONArray entities = previous.getJSONArray("entities");
+                for (int index = 0; index < entities.length(); index++) {
+                    JSONObject entity = entities.getJSONObject(index);
+                    String table = entity.getString("tableName");
+                    legacy.execSQL(entity.getString("createSql").replace("${TABLE_NAME}", table));
+                    JSONArray indices = entity.optJSONArray("indices");
+                    for (int entry = 0; indices != null && entry < indices.length(); entry++) {
+                        legacy.execSQL(indices.getJSONObject(entry).getString("createSql")
+                                .replace("${TABLE_NAME}", table));
+                    }
+                }
+                JSONArray setup = previous.getJSONArray("setupQueries");
+                for (int index = 0; index < setup.length(); index++) {
+                    legacy.execSQL(setup.getString(index));
+                }
+                legacy.execSQL("INSERT INTO orders (id, order_code, status, total_amount, created_at) "
+                        + "VALUES (1, 'OLD-1', 'DRAFT', 20000, 0)");
+                legacy.setVersion(1);
+            }
+            PosDatabase upgraded = Room.databaseBuilder(context, PosDatabase.class, name)
+                    .addMigrations(PosDatabase.MIGRATION_1_2, PosDatabase.MIGRATION_2_3).allowMainThreadQueries().build();
+            try {
+                PosRepository upgradedRepository = new PosRepository(upgraded);
+                Sale oldDraft = upgradedRepository.snapshot().cart().sale();
+                assertEquals("OLD-1", oldDraft.code);
+                assertEquals(20_000, oldDraft.total);
+                assertNull(oldDraft.tableName);
+                assertNull(upgradedRepository.snapshot("BÀN 1").cart().sale());
+            } finally {
+                upgraded.close();
+            }
+        } finally {
+            context.deleteDatabase(name);
+        }
+    }
+
+    @Test public void rejectedGuestSubmissionLeavesExistingTableOrderIntact() {
+        long coffee = product("Cà phê", 20_000);
+        long tea = product("Trà", 15_000);
+        repository.addToCart(coffee, "BÀN 1");
+        repository.setActive(tea, false);
+        var selection = new java.util.LinkedHashMap<Long, Integer>();
+        selection.put(coffee, 2);
+        selection.put(tea, 1);
+        assertThrows(IllegalStateException.class, () -> repository.submitGuestOrder("bàn 1", selection));
+        assertEquals(1, repository.snapshot("BÀN 1").cart().items().get(0).quantity);
+
+        repository.submitGuestOrder(" bàn  1 ", java.util.Map.of(coffee, 2));
+        assertEquals(3, repository.snapshot("BÀN 1").cart().items().get(0).quantity);
+        assertEquals(60_000, repository.snapshot("BÀN 1").cart().sale().total);
+    }
+
+    @Test public void checkoutUpdatesOnlyTheSelectedTable() {
+        long coffee = product("Cà phê", 20_000);
+        repository.addToCart(coffee, "BÀN 1");
+        repository.addToCart(coffee, "BÀN 2");
+        repository.addToCart(coffee, "BÀN 2");
+        repository.addToCart(coffee);
+
+        Sale firstTable = repository.snapshot("BÀN 1").cart().sale();
+        assertEquals(20_000, firstTable.total);
+        assertEquals(40_000, repository.snapshot("BÀN 2").cart().sale().total);
+        assertEquals(20_000, repository.snapshot().cart().sale().total);
+
+        repository.pay(firstTable.id, firstTable.total, false, null);
+
+        assertNull(repository.snapshot("BÀN 1").cart().sale());
+        assertEquals(java.util.List.of("BÀN 2"), repository.snapshot().openTables());
+        assertEquals("BÀN 1", database.posDao().sale(firstTable.id).tableName);
+        assertEquals(40_000, repository.snapshot("BÀN 2").cart().sale().total);
+        assertEquals(20_000, repository.snapshot().cart().sale().total);
     }
 
     @Test public void cashCheckoutIsAtomicAndCannotBeRepeated() {

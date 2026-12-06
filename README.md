@@ -1,6 +1,6 @@
 # Thu ngân POS
 
-Ứng dụng thu ngân Android bằng Java và Room cho quán ăn, quán cà phê và cửa hàng đồ uống. Dữ liệu đơn hàng và ảnh sản phẩm nằm trên thiết bị. Có thể sử dụng sau khi cài mà không cần tài khoản, máy chủ hoặc Internet.
+Ứng dụng thu ngân Android bằng Java và Room cho quán ăn, quán cà phê và cửa hàng đồ uống. Dữ liệu đơn hàng và ảnh sản phẩm nằm trên thiết bị. Tài khoản và dữ liệu được lưu trên từng thiết bị. Ứng dụng hoạt động ngoại tuyến.
 
 ## Mở và chạy dự án
 
@@ -19,12 +19,26 @@ Lệnh thứ hai cần thiết bị hoặc emulator đang kết nối. Trên Win
 
 ## Sử dụng
 
-1. Vào **Thực đơn**, tạo danh mục rồi thêm món và giá bằng VNĐ. Có thể chọn ảnh từ thư viện, thay ảnh hoặc dùng ảnh mặc định.
-2. Vào **Bán hàng**, nhấn thẻ món để thêm vào giỏ. Chỉnh số lượng, kiểm tra tổng và chọn **Thanh toán**.
-3. Với **tiền mặt**, nhập số tiền khách đưa và kiểm tra tiền thừa. Với **chuyển khoản**, kiểm tra tiền đã vào tài khoản rồi xác nhận trong ứng dụng.
-4. Dùng **Lịch sử** để lọc đơn theo mã, ngày tạo hoặc trạng thái. Dùng **Thống kê** để xem doanh thu theo ngày, tháng hoặc năm theo giờ Việt Nam. Doanh thu ghi nhận theo thời điểm thanh toán thành công.
+1. Khi mở ứng dụng lần đầu, đăng ký tài khoản **Chủ cửa hàng**. Trong **Tổng quan → Tạo tài khoản nhân viên**, nhập tên và mật khẩu cho từng nhân viên. Chủ và nhân viên dùng chung màn hình đăng nhập.
+2. Chủ cửa hàng vào **Thực đơn**, tạo danh mục rồi thêm món và giá bằng VNĐ. Có thể chọn ảnh từ thư viện, thay ảnh hoặc dùng ảnh mặc định.
+3. Vào **Bán hàng → Chọn bàn**, chọn bàn đã dùng hoặc nhập tên bàn mới. Dùng **Tại quầy** cho đơn không gắn bàn. Nhấn thẻ món để thêm vào đơn của bàn đang chọn. Có thể chuyển bàn rồi quay lại đơn đang mở.
+4. Mở giỏ của bàn, kiểm tra số lượng rồi chọn **Thanh toán → In hóa đơn**. Hóa đơn có tên bàn, mã đơn, món, số lượng, đơn giá, thành tiền và tổng cộng. Với đơn chưa thanh toán có tổng dương, QR xuất hiện khi chủ cửa hàng đã cấu hình VietQR. Chọn máy in được Android hỗ trợ hoặc chọn **Lưu dưới dạng PDF** trong hộp thoại in.
+5. Xác nhận thanh toán sau khi đã nhận tiền. Từ chi tiết đơn đã thanh toán trong **Lịch sử**, có thể in lại hóa đơn có thông tin thanh toán. Các đơn của bản cũ xuất hiện dưới nhãn **Tại quầy**.
+6. Dùng **Lịch sử** để lọc đơn theo mã, ngày tạo hoặc trạng thái. Dùng **Thống kê** để xem doanh thu theo ngày, tháng hoặc năm theo giờ Việt Nam. Doanh thu ghi nhận theo thời điểm thanh toán thành công.
 
 Ảnh đại diện được sao chép vào bộ nhớ riêng để có thể xem offline. Giới hạn mỗi ảnh là 25 MB. Xóa dữ liệu ứng dụng bằng cài đặt Android sẽ xóa dữ liệu được lưu trên thiết bị.
+
+### Gọi món qua QR trên điện thoại
+
+1. Kết nối POS và điện thoại của khách vào cùng mạng Wi-Fi của cửa hàng. Mạng cần cho phép hai thiết bị kết nối với nhau. POS chạy máy chủ HTTP nội bộ ở cổng 8765.
+2. Chủ cửa hàng mở **Tổng quan → QR gọi món tại bàn**, nhập đúng tên bàn và chọn **Tạo QR**. Chọn **In QR** để đặt mã tại bàn. QR liên kết trực tiếp với bàn. VietQR ở màn hình thanh toán dùng riêng để chuyển tiền.
+3. Khách quét QR bằng điện thoại, mở liên kết trong trình duyệt, chọn món và số lượng, nhập ghi chú rồi bấm **Gửi món**. Khách dùng trang web với quyền xem thực đơn của bàn và gửi yêu cầu. Máy chủ đọc giá từ cơ sở dữ liệu POS và từ chối các yêu cầu sửa thực đơn qua HTTP. Chủ cửa hàng quản lý món và giá trong ứng dụng Android sau khi đăng nhập.
+4. Nhân viên mở **Yêu cầu gọi món** từ **Tổng quan** hoặc **Bán hàng**. Xem tên bàn, số lượng và ghi chú trước khi xác nhận hoặc từ chối. Khi xác nhận, món và ghi chú được gắn vào đơn đang mở của bàn. Nhân viên tiếp tục thanh toán từ màn hình **Bán hàng**.
+5. Giữ POS đang chạy trong lúc phục vụ. Nếu Android dừng ứng dụng, chủ cửa hàng mở lại mục **QR gọi món tại bàn** và chọn **Tạo QR** để khởi động trang web. Khi địa chỉ IP của POS thay đổi, in lại QR hoặc đặt địa chỉ IP cố định bằng cấu hình mạng cửa hàng.
+
+### Khách tự gọi món
+
+Từ màn hình đăng nhập, chọn **Khách hàng gọi món** để xem thực đơn. Chạm món muốn gọi, mở **Xem món đã chọn**, nhập tên bàn theo biển trên bàn rồi chọn **Gửi món**. Khách có thể chỉnh số lượng đã chọn trước khi gửi. Nhân viên mở đơn của bàn trong **Bán hàng** để phục vụ và thanh toán. Luồng này dùng dữ liệu trên cùng thiết bị POS, dành cho điện thoại hoặc máy tính bảng của cửa hàng đưa cho khách.
 
 ## Dữ liệu và kiểm thử
 

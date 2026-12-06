@@ -35,6 +35,7 @@ public final class PosViewModel extends AndroidViewModel {
 
     final PosRepository repository;
     private final ProductImages images;
+    private String tableName;
     private final MutableLiveData<PosRepository.Snapshot> state = new MutableLiveData<>();
     private final MutableLiveData<String> errors = new MutableLiveData<>();
     private final ExecutorService thumbnails = Executors.newFixedThreadPool(2);
@@ -53,7 +54,7 @@ public final class PosViewModel extends AndroidViewModel {
         query(() -> {
             images.prune(repository.imagePaths());
             return repository.snapshot();
-        }, state::setValue);
+        }, value -> updateSnapshot(null, value));
     }
 
     LiveData<PosRepository.Snapshot> state() { return state; }
@@ -62,7 +63,27 @@ public final class PosViewModel extends AndroidViewModel {
     void consumeError() { errors.setValue(null); }
 
     void refresh() {
-        query(repository::snapshot, state::setValue);
+        String table = tableName;
+        query(() -> repository.snapshot(table), value -> updateSnapshot(table, value));
+    }
+
+    String tableName() { return tableName; }
+
+    void selectTable(String name) {
+        tableName = name;
+        state.setValue(null);
+        refresh();
+    }
+
+    void addToCart(long productId) {
+        String table = tableName;
+        write(() -> repository.addToCart(productId, table));
+    }
+
+    private void updateSnapshot(String table, PosRepository.Snapshot value) {
+        if (java.util.Objects.equals(table, tableName)) {
+            state.setValue(value);
+        }
     }
 
     void write(Runnable operation) {
@@ -70,17 +91,19 @@ public final class PosViewModel extends AndroidViewModel {
     }
 
     void write(Runnable operation, Runnable success) {
+        String table = tableName;
         submit(() -> {
             operation.run();
-            return repository.snapshot();
+            return repository.snapshot(table);
         }, value -> {
-            state.setValue(value);
+            updateSnapshot(table, value);
             success.run();
         }, null);
     }
 
     void saveProduct(long id, long categoryId, String name, long price, String oldPath, Uri newImage,
                      Runnable success, Consumer<String> failure) {
+        String table = tableName;
         submit(() -> {
             try {
                 String path = newImage == null ? oldPath : images.importImage(newImage);
@@ -89,9 +112,9 @@ public final class PosViewModel extends AndroidViewModel {
                 images.prune(repository.imagePaths());
                 bitmapCache.evictAll();
             }
-            return repository.snapshot();
+            return repository.snapshot(table);
         }, value -> {
-            state.setValue(value);
+            updateSnapshot(table, value);
             success.run();
         }, failure);
     }

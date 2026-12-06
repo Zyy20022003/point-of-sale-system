@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f4ed">
+  <title>Gọi món tại bàn</title>
+  <link rel="stylesheet" href="/table.css">
+  <script src="/table.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p id="table"></p>
+      <h1>Gọi món tại bàn</h1>
+    </header>
+    <p id="menu-state" role="status">Đang tải thực đơn…</p>
+    <button id="reload" type="button" hidden>Tải lại thực đơn</button>
+    <div id="menu"></div>
+    <section id="order" aria-labelledby="order-title" hidden>
+      <h2 id="order-title">Món đã chọn</h2>
+      <ul id="selection"></ul>
+      <p id="total"></p>
+      <label for="note">Ghi chú cho nhân viên</label>
+      <textarea id="note" rows="3" maxlength="500" placeholder="Ví dụ: ít đá, để riêng nước sốt"></textarea>
+      <button id="send" type="button" disabled>Gửi món</button>
+    </section>
+    <p id="result" role="status" tabindex="-1" hidden></p>
+  </main>
+</body>
+</html>

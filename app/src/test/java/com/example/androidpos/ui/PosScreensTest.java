@@ -54,10 +54,17 @@ public final class PosScreensTest {
     public void phoneCanAddProductOpenCartAndViewPaymentHistoryAndStatistics() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
             ViewGroup root = activity.findViewById(R.id.screen);
             seedProduct(activity);
 
             findText(root, "Tạo đơn mới").performClick();
+            findText(root, "Chọn bàn · Tại quầy").performClick();
+            editor().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            AlertDialog table = editor();
+            findWidget((ViewGroup) table.getWindow().getDecorView(), EditText.class).setText("Bàn 5");
+            table.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            await(() -> findText(root, "Chọn bàn · BÀN 5") != null);
             chooseFirstProduct(root);
             await(() -> findText(root, "Giỏ hàng (1)") != null);
             findText(root, "Giỏ hàng (1)").performClick();
@@ -69,6 +76,7 @@ public final class PosScreensTest {
             await(() -> findText(root, "Cà phê × 1") != null);
             findText(root, "Thanh toán").performClick();
             assertNotNull(findText(root, "Xác nhận tiền mặt"));
+            assertNotNull(findText(root, "In hóa đơn"));
             findText(root, "Hiện mã VietQR").performClick();
             AlertDialog configuration = editor();
             List<EditText> recipient = new ArrayList<>();
@@ -81,13 +89,20 @@ public final class PosScreensTest {
             assertNotNull(findText(qrContent, "BIN 999999 · TK 00123456789"));
             assertNotNull(findText(qrContent, "Số tiền  " + Ui.money(20_000)));
             qr.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            PosViewModel model = new ViewModelProvider(activity).get(PosViewModel.class);
+            var cart = model.state().getValue().cart();
+            String invoice = ReceiptPrint.html(activity, cart.sale(), cart.items());
+            assertTrue(invoice.contains("BÀN 5"));
+            assertTrue(invoice.contains("Cà phê"));
+            assertTrue(invoice.contains("Đơn giá"));
+            assertTrue(invoice.contains("Tổng cộng " + Ui.money(20_000)));
+            assertTrue(invoice.contains("data:image/png;base64,"));
 
             findText(root, "Xác nhận chuyển khoản").performClick();
             AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             await(() -> findText(root, "Bán hàng") != null);
-            PosViewModel model = new ViewModelProvider(activity).get(PosViewModel.class);
             assertEquals("PAID", model.state().getValue().history().get(0).status);
 
             activity.navigate(R.id.nav_history);
@@ -102,6 +117,7 @@ public final class PosScreensTest {
             ViewGroup detailContent = (ViewGroup) details.getWindow().getDecorView();
             assertNotNull(findText(detailContent, model.state().getValue().history().get(0).code));
             assertNotNull(findText(detailContent, "Tổng cộng  " + Ui.money(20_000)));
+            assertEquals("In hóa đơn", details.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
             details.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             activity.navigate(R.id.nav_statistics);
             await(() -> findText(root, "Đơn đã thanh toán") != null);
@@ -113,6 +129,7 @@ public final class PosScreensTest {
     public void tabletDisplaysCatalogAndCartTogether() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
             ViewGroup root = activity.findViewById(R.id.screen);
             seedProduct(activity);
             activity.navigate(R.id.nav_order);
@@ -129,6 +146,7 @@ public final class PosScreensTest {
     public void productEditorAddsReplacesAndRemovesPhoto() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
             ViewGroup root = activity.findViewById(R.id.screen);
             PosViewModel model = new ViewModelProvider(activity).get(PosViewModel.class);
             model.write(() -> model.repository.saveCategory(0, "Đồ uống"));
@@ -180,6 +198,7 @@ public final class PosScreensTest {
     public void scrollingCatalogLoadsThumbnailAndShowsPlaceholderForMissingPhoto() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
             PosViewModel model = new ViewModelProvider(activity).get(PosViewModel.class);
             ProductImages images = new ProductImages(activity);
             File valid = photoFile(activity, Color.BLUE);
@@ -279,6 +298,81 @@ public final class PosScreensTest {
                 collectFields((ViewGroup) child, result);
             }
         }
+    }
+
+    @Test
+    @Config(sdk = 34)
+    public void guestSendsOnlySelectedItemsToTheTableWithoutSigningIn() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            seedProduct(activity);
+            findText(activity.findViewById(R.id.start_screen), "Khách hàng gọi món").performClick();
+            Intent intent = shadowOf(activity).getNextStartedActivity();
+            assertEquals(GuestOrderActivity.class.getName(), intent.getComponent().getClassName());
+
+            try (ActivityController<GuestOrderActivity> ordering =
+                         Robolectric.buildActivity(GuestOrderActivity.class, intent).setup()) {
+                GuestOrderActivity guest = ordering.get();
+                ViewGroup page = guest.findViewById(R.id.page);
+                await(() -> findGrid(page) != null);
+                assertTrue(findText(page, "Thêm món") == null);
+                chooseFirstProduct(page);
+                findText(page, "Xem món đã chọn (1)").performClick();
+                findWidget(page, EditText.class).setText("Bàn 8");
+                findText(page, "+").performClick();
+                findText(page, "Gửi món").performClick();
+                await(() -> findText(page, "Đã gửi món tới BÀN 8") != null);
+                assertTrue(findText(page, "Thanh toán") == null);
+            }
+
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
+            PosViewModel model = new ViewModelProvider(activity).get(PosViewModel.class);
+            await(() -> model.state().getValue().openTables().contains("BÀN 8"));
+            model.selectTable("BÀN 8");
+            await(() -> model.state().getValue() != null && model.state().getValue().cart().sale() != null);
+            assertEquals(2, model.state().getValue().cart().items().get(0).quantity);
+            assertEquals(40_000, model.state().getValue().cart().sale().total);
+        }
+    }
+
+    @Test public void ownerRegistersEmployeeWhoCanSignInAndSell() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            signIn(activity, "chu-pos", "matkhau123", "Đăng ký");
+            ViewGroup root = activity.findViewById(R.id.screen);
+            await(() -> findText(root, "Tạo tài khoản nhân viên") != null);
+            findText(root, "Tạo tài khoản nhân viên").performClick();
+            AlertDialog registration = editor();
+            submitCredentials((ViewGroup) registration.getWindow().getDecorView(),
+                    "nhan-vien", "matkhau456", "Tạo tài khoản nhân viên");
+            await(() -> !registration.isShowing());
+            findText(root, "Đăng xuất").performClick();
+            editor().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+
+            ViewGroup start = activity.findViewById(R.id.start_screen);
+            await(() -> findText(start, "Đăng nhập") != null);
+            submitCredentials(start, "nhan-vien", "saimatkhau", "Đăng nhập");
+            await(() -> findText(start, "Tên đăng nhập hoặc mật khẩu không đúng.") != null);
+            signIn(activity, "nhan-vien", "matkhau456", "Đăng nhập");
+            await(() -> findText(root, "nhan-vien · Nhân viên") != null);
+            assertTrue(findText(root, "Cấu hình VietQR") == null);
+            assertTrue(findText(root, "Tạo tài khoản nhân viên") == null);
+            activity.navigate(R.id.nav_order);
+            assertNotNull(findText(root, "Chọn bàn · Tại quầy"));
+        }
+    }
+
+    private void signIn(MainActivity activity, String username, String password, String action) throws Exception {
+        submitCredentials(activity.findViewById(R.id.start_screen), username, password, action);
+        await(() -> activity.accounts().current() != null);
+    }
+
+    private void submitCredentials(ViewGroup root, String username, String password, String action) {
+        List<EditText> fields = new ArrayList<>();
+        collectFields(root, fields);
+        fields.get(0).setText(username);
+        fields.get(1).setText(password);
+        findText(root, action).performClick();
     }
 
     private void seedProduct(MainActivity activity) throws Exception {

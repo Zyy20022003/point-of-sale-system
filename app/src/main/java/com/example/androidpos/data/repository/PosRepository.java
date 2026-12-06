@@ -6,7 +6,12 @@ import com.example.androidpos.data.local.PosDatabase;
 import com.example.androidpos.data.local.Product;
 import com.example.androidpos.data.local.Sale;
 import com.example.androidpos.data.local.SaleItem;
+import com.example.androidpos.data.local.WebOrder;
+import com.example.androidpos.domain.WebOrderItems;
+
+import androidx.lifecycle.LiveData;
 import com.example.androidpos.domain.Amounts;
+import com.example.androidpos.domain.DiningTable;
 import com.example.androidpos.domain.Periods;
 
 import java.math.BigInteger;
@@ -22,7 +27,8 @@ import java.util.UUID;
 public final class PosRepository {
     public record Cart(Sale sale, List<SaleItem> items) {}
     public record Snapshot(List<Category> categories, List<Product> products, Cart cart,
-                           List<Sale> history, LocalDate reportDay, Report today) {}
+                           List<Sale> history, LocalDate reportDay, Report today, List<String> openTables,
+                           List<WebOrder> acceptedWebOrders) {}
     public record Report(BigInteger revenue, long quantity, List<Sale> sales,
                          Map<LocalDate, BigInteger> buckets) {}
 
@@ -35,13 +41,18 @@ public final class PosRepository {
     }
 
     public Snapshot snapshot() {
+        return snapshot(null);
+    }
+
+    public Snapshot snapshot(String tableName) {
         return database.runInTransaction(() -> {
-            Sale draft = dao.draft();
+            Sale draft = dao.draft(tableName);
             Cart cart = draft == null ? new Cart(null, Collections.emptyList())
                     : new Cart(draft, dao.items(draft.id));
             LocalDate today = Periods.today();
             return new Snapshot(dao.categories(), dao.products(), cart, dao.history(), today,
-                    report(today, Periods.Unit.DAY));
+                    report(today, Periods.Unit.DAY), dao.openTables(),
+                    draft == null ? Collections.emptyList() : dao.acceptedWebOrders(draft.id));
         });
     }
 
@@ -131,29 +142,125 @@ public final class PosRepository {
     }
 
     public void addToCart(long productId) {
-        database.runInTransaction(() -> {
-            Product product = requireProduct(productId);
-            if (!product.active) {
-                throw new IllegalStateException("Món này đã ngừng bán.");
-            }
+        addToCart(productId, null);
+    }
 
-            Sale sale = dao.draft();
-            if (sale == null) {
-                sale = new Sale();
-                sale.code = UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT);
-                sale.createdAt = System.currentTimeMillis();
-                sale.id = dao.insertSale(sale);
+    public void addToCart(long productId, String tableName) {
+        database.runInTransaction(() -> addItems(productId, tableName, 1));
+    }
+
+    public void submitGuestOrder(String tableName, Map<Long, Integer> quantities) {
+        String table = DiningTable.requireName(tableName);
+        if (quantities.isEmpty()) {
+            throw new IllegalArgumentException("Chọn món trước khi gửi.");
+        }
+        database.runInTransaction(() ->
+                quantities.forEach((productId, quantity) -> addItems(productId, table, quantity)));
+    }
+
+    public record Menu(List<Category> categories, List<Product> products) {}
+    public record RequestedItem(int quantity, long displayedPrice) {}
+
+    public Menu publicMenu() {
+        return database.runInTransaction(() -> new Menu(dao.categories(), dao.products().stream()
+                .filter(product -> product.active).collect(java.util.stream.Collectors.toList())));
+    }
+
+    public LiveData<List<WebOrder>> pendingWebOrders() {
+        return dao.pendingWebOrders();
+    }
+
+    public List<WebOrder> acceptedWebOrders(long saleId) {
+        return dao.acceptedWebOrders(saleId);
+    }
+
+    public void receiveWebOrder(String id, String tableName, String note, Map<Long, RequestedItem> items) {
+        String table = DiningTable.requireName(tableName);
+        if (note.length() > 500 || items.isEmpty() || items.size() > 30) {
+            throw new IllegalArgumentException("Chọn từ 1 đến 30 món và ghi chú tối đa 500 ký tự.");
+        }
+        database.runInTransaction(() -> {
+            WebOrder previous = dao.webOrder(id);
+            if (previous != null) {
+                if (!table.equals(previous.tableName)) {
+                    throw new IllegalArgumentException("Mã gửi đã được dùng.");
+                }
+                return;
             }
-            SaleItem item = dao.item(sale.id, productId);
-            if (item == null) {
-                item = new SaleItem();
-                item.orderId = sale.id;
-                item.productId = product.id;
-                item.productName = product.name;
-                item.unitPrice = product.price;
+            if (dao.pendingWebOrderCount(table) >= 30) {
+                throw new IllegalStateException("Bàn đang có nhiều yêu cầu chờ. Vui lòng báo nhân viên.");
             }
-            setQuantity(item, Math.addExact(item.quantity, 1));
+            List<WebOrderItems.Line> lines = new ArrayList<>();
+            items.forEach((productId, requested) -> {
+                Product product = requireProduct(productId);
+                if (requested.quantity() < 1 || requested.quantity() > 30) {
+                    throw new IllegalArgumentException("Mỗi món cần số lượng từ 1 đến 30.");
+                }
+                if (!product.active || product.price != requested.displayedPrice()) {
+                    throw new IllegalStateException("Thực đơn đã thay đổi. Vui lòng xem lại món và giá.");
+                }
+                lines.add(new WebOrderItems.Line(product.id, product.name, requested.quantity(), product.price));
+            });
+            WebOrder order = new WebOrder();
+            order.id = id;
+            order.tableName = table;
+            order.items = WebOrderItems.encode(lines);
+            order.note = note;
+            order.createdAt = System.currentTimeMillis();
+            dao.insertWebOrder(order);
         });
+    }
+
+    public void resolveWebOrder(String id, boolean accept) {
+        database.runInTransaction(() -> {
+            WebOrder order = dao.webOrder(id);
+            if (order == null || !"PENDING".equals(order.status)) {
+                throw new IllegalStateException("Yêu cầu này đã được xử lý.");
+            }
+            if (accept) {
+                for (WebOrderItems.Line line : WebOrderItems.decode(order.items)) {
+                    Product product = requireProduct(line.id());
+                    Sale draft = dao.draft(order.tableName);
+                    SaleItem existing = draft == null ? null : dao.item(draft.id, line.id());
+                    if (!product.active || product.price != line.price()
+                            || (existing != null && existing.unitPrice != line.price())) {
+                        throw new IllegalStateException("Món hoặc giá đã thay đổi. Hãy trao đổi với khách trước khi xử lý.");
+                    }
+                    addItems(line.id(), order.tableName, line.quantity());
+                }
+                order.saleId = dao.draft(order.tableName).id;
+            }
+            order.status = accept ? "ACCEPTED" : "REJECTED";
+            dao.updateWebOrder(order);
+        });
+    }
+
+    private void addItems(long productId, String tableName, int quantity) {
+        if (quantity < 1) {
+            throw new IllegalArgumentException("Số lượng phải lớn hơn 0.");
+        }
+        Product product = requireProduct(productId);
+        if (!product.active) {
+            throw new IllegalStateException("Món này đã ngừng bán.");
+        }
+
+        Sale sale = dao.draft(tableName);
+        if (sale == null) {
+            sale = new Sale();
+            sale.tableName = tableName;
+            sale.code = UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT);
+            sale.createdAt = System.currentTimeMillis();
+            sale.id = dao.insertSale(sale);
+        }
+        SaleItem item = dao.item(sale.id, productId);
+        if (item == null) {
+            item = new SaleItem();
+            item.orderId = sale.id;
+            item.productId = product.id;
+            item.productName = product.name;
+            item.unitPrice = product.price;
+        }
+        setQuantity(item, Math.addExact(item.quantity, quantity));
     }
 
     public void changeQuantity(long orderId, long productId, int delta) {
