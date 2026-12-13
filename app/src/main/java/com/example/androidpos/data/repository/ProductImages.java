@@ -8,10 +8,14 @@ import android.net.Uri;
 
 import androidx.exifinterface.media.ExifInterface;
 
+import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
@@ -41,8 +45,8 @@ public final class ProductImages {
             if (!preview.isFile()) {
                 createThumbnail(temporary, preview);
             }
-            if (!original.isFile() && !temporary.renameTo(original)) {
-                throw new IOException("Không lưu được ảnh.");
+            if (!original.isFile()) {
+                publish(temporary, original, "Không lưu được ảnh.");
             }
             return key;
         } finally {
@@ -114,7 +118,7 @@ public final class ProductImages {
     private void createThumbnail(File original, File target) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(original.getPath(), options);
+        decode(original, options);
         int maxDimension = Math.max(options.outWidth, options.outHeight);
         if (options.outWidth <= 0 || options.outHeight <= 0) {
             throw new IOException("Định dạng ảnh không đọc được.");
@@ -124,7 +128,7 @@ public final class ProductImages {
         while (maxDimension / options.inSampleSize > THUMB_SIZE * 2) {
             options.inSampleSize *= 2;
         }
-        Bitmap bitmap = BitmapFactory.decodeFile(original.getPath(), options);
+        Bitmap bitmap = decode(original, options);
         if (bitmap == null) {
             throw new IOException("Không thể giải mã ảnh.");
         }
@@ -141,9 +145,7 @@ public final class ProductImages {
                     throw new IOException("Không tạo được ảnh thu nhỏ.");
                 }
             }
-            if (!temporary.renameTo(target)) {
-                throw new IOException("Không lưu được ảnh thu nhỏ.");
-            }
+            publish(temporary, target, "Không lưu được ảnh thu nhỏ.");
         } finally {
             temporary.delete();
             if (preview != bitmap) {
@@ -153,11 +155,25 @@ public final class ProductImages {
         }
     }
 
+    private static void publish(File temporary, File target, String message) throws IOException {
+        try {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException cause) {
+            throw new IOException(message, cause);
+        }
+    }
+
+    private static Bitmap decode(File source, BitmapFactory.Options options) throws IOException {
+        try (InputStream input = new BufferedInputStream(new FileInputStream(source))) {
+            return BitmapFactory.decodeStream(input, null, options);
+        }
+    }
+
     private Matrix orientation(File image) {
         Matrix matrix = new Matrix();
         int value;
-        try {
-            value = new ExifInterface(image.getPath()).getAttributeInt(ExifInterface.TAG_ORIENTATION,
+        try (InputStream input = new BufferedInputStream(new FileInputStream(image))) {
+            value = new ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL);
         } catch (IOException ignored) {
             return matrix;
